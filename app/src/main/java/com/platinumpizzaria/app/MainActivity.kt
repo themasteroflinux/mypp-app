@@ -8,6 +8,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -33,7 +34,6 @@ import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
-import org.woheller69.freeDroidWarn.FreeDroidWarn
 import java.io.IOException
 
 private const val SUPABASE_URL = "https://rrpnmxucqlpaaueufsmb.supabase.co"
@@ -51,7 +51,6 @@ private enum class AppScreen { HOME, MENU, ORDER }
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        FreeDroidWarn.showWarningOnUpgrade(this, BuildConfig.VERSION_CODE)
         setContent { PlatinumHome(this) }
     }
 }
@@ -196,6 +195,30 @@ private fun PlatinumHome(context: Context) {
             )
             AppScreen.HOME -> Column(Modifier.fillMaxSize().background(Color(0xFFF1F3F4))
                 .verticalScroll(rememberScrollState()).padding(horizontal = 20.dp)) {
+                Card(
+                    modifier = Modifier.fillMaxWidth().clickable {
+                        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://keepandroidopen.org")))
+                    },
+                    shape = RoundedCornerShape(16.dp),
+                    colors = CardDefaults.cardColors(containerColor = Color(0xFF17212B))
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(Icons.Default.LockOpen, contentDescription = null, tint = Color(0xFF9FE7C2),
+                            modifier = Modifier.size(27.dp))
+                        Spacer(Modifier.width(12.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text("KEEP ANDROID OPEN", color = Color.White, fontSize = 12.sp,
+                                fontWeight = FontWeight.Black, letterSpacing = 1.2.sp)
+                            Text("Support an open Android. Learn more.", color = Color(0xFFD5DEE5),
+                                fontSize = 12.sp)
+                        }
+                        Icon(Icons.Default.OpenInNew, contentDescription = "Learn more",
+                            tint = Color(0xFF9FE7C2), modifier = Modifier.size(18.dp))
+                    }
+                }
                 Spacer(Modifier.height(22.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Box(Modifier.size(44.dp).background(silver, RoundedCornerShape(13.dp)), contentAlignment = Alignment.Center) {
