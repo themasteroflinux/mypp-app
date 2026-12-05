@@ -33,6 +33,7 @@ import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
+import org.woheller69.freeDroidWarn.FreeDroidWarn
 import java.io.IOException
 
 private const val SUPABASE_URL = "https://rrpnmxucqlpaaueufsmb.supabase.co"
@@ -50,6 +51,7 @@ private enum class AppScreen { HOME, MENU, ORDER }
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        FreeDroidWarn.showWarningOnUpgrade(this, BuildConfig.VERSION_CODE)
         setContent { PlatinumHome(this) }
     }
 }
