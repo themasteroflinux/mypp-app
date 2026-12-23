@@ -2,6 +2,8 @@ package com.platinumpizzaria.app
 
 import android.content.Context
 import android.content.Intent
+import androidx.security.crypto.EncryptedSharedPreferences
+import androidx.security.crypto.MasterKey
 import android.net.Uri
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -78,6 +80,37 @@ private fun api(path: String, method: String = "GET", body: String? = null, acce
     }
 }
 
+private fun sessionPrefs(context: Context) = EncryptedSharedPreferences.create(context, "platinum_session_secure",
+    MasterKey.Builder(context).setKeyScheme(MasterKey.KeyScheme.AES256_GCM).build(),
+    EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
+    EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM)
+
+private fun refreshSession(context: Context): String {
+    val prefs = sessionPrefs(context)
+    val refresh = prefs.getString("refresh_token", null) ?: throw IOException("Please sign in again.")
+    val payload = JSONObject().put("refresh_token", refresh).toString()
+    val result = JSONObject(api("/auth/v1/token?grant_type=refresh_token", "POST", payload))
+    val access = result.optString("access_token")
+    val nextRefresh = result.optString("refresh_token")
+    if (access.isBlank() || nextRefresh.isBlank()) throw IOException("Session refresh failed. Please sign in again.")
+    val user = result.optJSONObject("user")
+    prefs.edit().putString("access_token", access).putString("refresh_token", nextRefresh)
+        .putLong("expires_at", System.currentTimeMillis() + result.optLong("expires_in", 3600) * 1000L)
+        .putString("user_id", user?.optString("id") ?: prefs.getString("user_id", ""))
+        .putString("email", user?.optString("email") ?: prefs.getString("email", "")).apply()
+    return access
+}
+
+private fun validAccessToken(context: Context): String {
+    val prefs = sessionPrefs(context)
+    val access = prefs.getString("access_token", null) ?: throw IOException("Please sign in.")
+    return if (prefs.getLong("expires_at", 0L) <= System.currentTimeMillis() + 60000L) refreshSession(context) else access
+}
+
+private fun sendPasswordRecovery(email: String) {
+    val payload = JSONObject().put("email", email).put("redirect_to", WEBSITE + "/rewards.html").toString()
+    api("/auth/v1/recover", "POST", payload)
+}
 private fun authenticate(context: Context, email: String, password: String, create: Boolean) {
     val path = if (create) "/auth/v1/signup" else "/auth/v1/token?grant_type=password"
     val payload = JSONObject().put("email", email).put("password", password).toString()
@@ -85,17 +118,18 @@ private fun authenticate(context: Context, email: String, password: String, crea
     val user = result.optJSONObject("user") ?: result
     val token = result.optString("access_token")
     if (token.isBlank()) throw IOException("Account created. Confirm your email, then sign in.")
-    context.getSharedPreferences("platinum_session", Context.MODE_PRIVATE).edit()
+    sessionPrefs(context).edit()
         .putString("access_token", token)
         .putString("refresh_token", result.optString("refresh_token"))
+        .putLong("expires_at", System.currentTimeMillis() + result.optLong("expires_in", 3600) * 1000L)
         .putString("user_id", user.optString("id"))
         .putString("email", user.optString("email", email))
         .apply()
 }
 
 private fun getMember(context: Context): Member {
-    val prefs = context.getSharedPreferences("platinum_session", Context.MODE_PRIVATE)
-    val token = prefs.getString("access_token", null) ?: throw IOException("Please sign in.")
+    val prefs = sessionPrefs(context)
+    val token = validAccessToken(context)
     val id = prefs.getString("user_id", null) ?: throw IOException("Please sign in again.")
     val email = prefs.getString("email", "").orEmpty()
     val rows = JSONArray(api("/rest/v1/reward_accounts?select=points,tier&user_id=eq." + id, accessToken = token))
@@ -109,7 +143,7 @@ private fun orderJson(
     context: Context, driver: String, name: String, personal: Int, combo: Int,
     group: Int, garlic: Int, payment: String
 ): JSONObject {
-    val prefs = context.getSharedPreferences("platinum_session", Context.MODE_PRIVATE)
+    val prefs = sessionPrefs(context)
     val userId = prefs.getString("user_id", null)
     return JSONObject()
         .put("user_id", userId ?: JSONObject.NULL)
@@ -123,8 +157,8 @@ private fun orderJson(
 }
 
 private fun submitSupabaseOrder(context: Context, order: JSONObject) {
-    val token = context.getSharedPreferences("platinum_session", Context.MODE_PRIVATE)
-        .getString("access_token", null)
+    val prefs = sessionPrefs(context)
+    val token = if (prefs.contains("refresh_token")) validAccessToken(context) else null
     api("/rest/v1/orders", "POST", JSONArray().put(order).toString(), accessToken = token)
 }
 
@@ -197,9 +231,18 @@ private fun PlatinumHome(context: Context) {
     }
 
     LaunchedEffect(refresh) {
-        val saved = context.getSharedPreferences("platinum_session", Context.MODE_PRIVATE)
+        val saved = sessionPrefs(context)
         if (saved.contains("access_token")) launchRequest {
             member = withContext(Dispatchers.IO) { getMember(context) }
+        }
+    }
+    LaunchedEffect(member?.email) {
+        if (member != null) {
+            while (true) {
+                kotlinx.coroutines.delay(30_000)
+                try { member = withContext(Dispatchers.IO) { getMember(context) } }
+                catch (_: Exception) { }
+            }
         }
     }
 
@@ -307,6 +350,13 @@ private fun PlatinumHome(context: Context) {
                             }, enabled = !busy, modifier = Modifier.fillMaxWidth().height(50.dp),
                                 shape = RoundedCornerShape(14.dp)) { Text("SIGN IN", fontWeight = FontWeight.Bold) }
                             TextButton(onClick = {
+                                if (email.isBlank()) { message = "Enter your account email first."; return@TextButton }
+                                launchRequest {
+                                    withContext(Dispatchers.IO) { sendPasswordRecovery(email.trim()) }
+                                    message = "Password recovery email sent. Check your inbox and follow the instructions."
+                                }
+                            }, enabled = !busy, modifier = Modifier.fillMaxWidth()) { Text("Forgot password?") }
+                            TextButton(onClick = {
                                 if (email.isBlank() || password.length < 8) {
                                     message = "Enter an email and a password of at least 8 characters."
                                     return@TextButton
@@ -338,7 +388,7 @@ private fun PlatinumHome(context: Context) {
                 }
                 if (member != null) {
                     TextButton(onClick = {
-                        context.getSharedPreferences("platinum_session", Context.MODE_PRIVATE).edit().clear().apply()
+                        sessionPrefs(context).edit().clear().apply()
                         member = null
                     }, modifier = Modifier.fillMaxWidth()) { Text("Sign out") }
                 }
@@ -482,7 +532,7 @@ private fun NativeOrderScreen(context: Context, onBack: () -> Unit) {
     Column(Modifier.fillMaxSize().background(Color(0xFFF1F3F4))) {
         ShopHeader("Place an Order", onBack)
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(16.dp)) {
-            val signedInEmail = context.getSharedPreferences("platinum_session", Context.MODE_PRIVATE)
+            val signedInEmail = sessionPrefs(context)
                 .getString("email", null)
             Card(shape = RoundedCornerShape(14.dp), colors = CardDefaults.cardColors(containerColor = Color(0xFFFFF3CD))) {
                 Text(

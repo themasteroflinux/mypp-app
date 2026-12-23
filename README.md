@@ -18,7 +18,7 @@ A native Android app built with Kotlin and Jetpack Compose. This is not a WebVie
 ## Important status
 This is an initial source-code release, **not a signed APK or Play Store release**. It has not yet been built or tested on a physical Android device.
 
-Not yet implemented: GitHub OAuth, password recovery, automatic refresh-token rotation, encrypted token storage, and realtime points updates. The app currently stores its initial auth session in app-private preferences; improve this before a production release.
+Implemented: Android Keystore-backed encrypted session storage, automatic Supabase refresh-token rotation, password-recovery email requests, and automatic rewards refresh every 30 seconds while the home screen is open. The 30-second refresh is periodic polling, not a true Supabase Realtime websocket subscription. GitHub OAuth still requires enabling the GitHub provider in Supabase and adding a secure Android PKCE callback flow. Password recovery redirects to the website rewards page; that URL must be allowed in Supabase Auth redirect settings and support password reset completion.
 
 The existing rewards table must allow authenticated users to select their own row through Supabase Row Level Security. Email confirmation may be required for new accounts.
 
