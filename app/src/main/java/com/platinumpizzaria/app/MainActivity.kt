@@ -29,6 +29,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.FormBody
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
@@ -44,6 +45,7 @@ private val http = OkHttpClient()
 private val silver = Color(0xFFC1C6C8)
 private val ink = Color(0xFF111820)
 private val blue = Color(0xFF155EEF)
+private const val EPORT_MERCHANT_UUID = "B5C37E67-B33A-4F62-A997-3C97197162DA"
 
 data class Member(val email: String, val points: Int?, val tier: String?)
 private enum class AppScreen { HOME, MENU, ORDER }
@@ -139,6 +141,25 @@ private fun createTalerOrder(order: JSONObject): String {
             })
         }
         return result.getString("order_id")
+    }
+}
+
+private fun chargeEportCard(cardUuid: String, pin: String, personal: Int, combo: Int, group: Int, garlic: Int) {
+    val items = JSONArray()
+    if (personal > 0) items.put(JSONObject().put("name", "Personal Pizza").put("price", 5).put("qty", personal))
+    if (combo > 0) items.put(JSONObject().put("name", "One Man Combo").put("price", 7).put("qty", combo))
+    if (group > 0) items.put(JSONObject().put("name", "Group Pizza").put("price", 10).put("qty", group))
+    if (garlic > 0) items.put(JSONObject().put("name", "Garlic Bread").put("price", 6).put("qty", garlic))
+    val body = FormBody.Builder().add("uuid", cardUuid.trim()).add("pin", pin)
+        .add("merchant_uuid", EPORT_MERCHANT_UUID).add("items", items.toString()).build()
+    val request = Request.Builder().url("https://rotk-eport.duckdns.org/charge_card")
+        .post(body).addHeader("Accept", "application/json").build()
+    http.newCall(request).execute().use { response ->
+        val raw = response.body?.string().orEmpty()
+        val result = try { JSONObject(raw) } catch (_: Exception) { JSONObject() }
+        if (!response.isSuccessful || !result.optBoolean("success")) {
+            throw IOException(result.optString("message").ifBlank { "ROTK E-port payment failed (HTTP " + response.code + ")." })
+        }
     }
 }
 
@@ -361,10 +382,10 @@ private fun NativeMenuScreen(onBack: () -> Unit, onOrder: () -> Unit) {
                 fontWeight = FontWeight.Bold, letterSpacing = 1.4.sp)
             Text("The menu", fontSize = 30.sp, fontWeight = FontWeight.Black, color = ink)
             Spacer(Modifier.height(16.dp))
-            MenuItemCard("Personal Pizza", "A personal-sized pizza, made fresh.")
-            MenuItemCard("Group Pizza", "A pizza made for sharing.")
-            MenuItemCard("Garlic Bread", "A classic side to go with your pizza.")
-            MenuItemCard("One Man Combo", "Comes with Personal Pizza and a Coca Cola fountain drink.")
+            MenuItemCard("Personal Pizza", "A personal-sized pizza, made fresh. KUDOS 5.00")
+            MenuItemCard("Group Pizza", "A pizza made for sharing. KUDOS 10.00")
+            MenuItemCard("Garlic Bread", "A classic side to go with your pizza. KUDOS 6.00")
+            MenuItemCard("One Man Combo", "Comes with Personal Pizza and a Coca Cola fountain drink. KUDOS 7.00")
             Spacer(Modifier.height(8.dp))
             Text("GNU Taler sandbox checkout currently prices each menu item at KUDOS 5.00. KUDOS are test currency, not real money.",
                 color = Color(0xFF68727A), fontSize = 12.sp)
@@ -401,14 +422,14 @@ private fun MenuItemCard(name: String, description: String) {
 }
 
 @Composable
-private fun QuantityPicker(label: String, quantity: Int, onChange: (Int) -> Unit) {
+private fun QuantityPicker(label: String, price: Int, quantity: Int, onChange: (Int) -> Unit) {
     Row(
         modifier = Modifier.fillMaxWidth().padding(vertical = 7.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Column(Modifier.weight(1f)) {
             Text(label, fontWeight = FontWeight.SemiBold, color = ink, fontSize = 15.sp)
-            Text("KUDOS 5.00 each for sandbox checkout", color = Color(0xFF68727A), fontSize = 11.sp)
+            Text("KUDOS " + price + ".00 each", color = Color(0xFF68727A), fontSize = 11.sp)
         }
         IconButton(onClick = { onChange((quantity - 1).coerceAtLeast(0)) }, enabled = quantity > 0) {
             Icon(Icons.Default.RemoveCircleOutline, contentDescription = "Remove one")
@@ -428,6 +449,8 @@ private fun NativeOrderScreen(context: Context, onBack: () -> Unit) {
     var driverDialog by remember { mutableStateOf(false) }
     var customerName by remember { mutableStateOf("") }
     var payment by remember { mutableStateOf("Credit/Debit") }
+    var eportUuid by remember { mutableStateOf("") }
+    var eportPin by remember { mutableStateOf("") }
     var personal by remember { mutableIntStateOf(0) }
     var combo by remember { mutableIntStateOf(0) }
     var group by remember { mutableIntStateOf(0) }
@@ -440,7 +463,8 @@ private fun NativeOrderScreen(context: Context, onBack: () -> Unit) {
         "Greer Moses", "Claire Gross", "Jacob Fitzhugh", "Jaxson Bennett", "Miles Berhinger"
     )
     val itemCount = personal + combo + group + garlic
-    val talerTotal = itemCount * 5
+    val orderSubtotal = personal * 5 + combo * 7 + group * 10 + garlic * 6
+    val talerTotal = orderSubtotal
 
     fun makeOrder(method: String): JSONObject = orderJson(
         context, driver, customerName.trim(), personal, combo, group, garlic, method
@@ -480,13 +504,13 @@ private fun NativeOrderScreen(context: Context, onBack: () -> Unit) {
             Spacer(Modifier.height(6.dp))
             Card(shape = RoundedCornerShape(18.dp), colors = CardDefaults.cardColors(containerColor = Color.White)) {
                 Column(Modifier.padding(horizontal = 15.dp, vertical = 8.dp)) {
-                    QuantityPicker("Personal Pizza", personal) { personal = it }
+                    QuantityPicker("Personal Pizza", 5, personal) { personal = it }
                     HorizontalDivider(color = Color(0xFFE6E9EB))
-                    QuantityPicker("One Man Combo", combo) { combo = it }
+                    QuantityPicker("One Man Combo", 7, combo) { combo = it }
                     HorizontalDivider(color = Color(0xFFE6E9EB))
-                    QuantityPicker("Group Pizza", group) { group = it }
+                    QuantityPicker("Group Pizza", 10, group) { group = it }
                     HorizontalDivider(color = Color(0xFFE6E9EB))
-                    QuantityPicker("Garlic Bread", garlic) { garlic = it }
+                    QuantityPicker("Garlic Bread", 6, garlic) { garlic = it }
                 }
             }
             Spacer(Modifier.height(18.dp))
@@ -514,8 +538,22 @@ private fun NativeOrderScreen(context: Context, onBack: () -> Unit) {
                         Text("GNU Taler sandbox checkout", fontWeight = FontWeight.Bold, color = Color(0xFF664D03))
                         Text("Total: KUDOS " + talerTotal.toString() + ".00", fontSize = 20.sp,
                             fontWeight = FontWeight.Black, color = Color(0xFF664D03))
-                        Text("Each menu item is KUDOS 5.00. KUDOS are test currency, not real money.",
+                        Text("Prices: Personal 5, One Man Combo 7, Group Pizza 10, Garlic Bread 6 KUDOS. KUDOS are test currency, not real money.",
                             fontSize = 12.sp, color = Color(0xFF664D03))
+                    }
+                }
+            }
+            if (payment == "ROTK E-port") {
+                Spacer(Modifier.height(10.dp))
+                Card(shape = RoundedCornerShape(14.dp), colors = CardDefaults.cardColors(containerColor = Color.White)) {
+                    Column(Modifier.padding(14.dp)) {
+                        Text("ROTK E-port card payment", fontWeight = FontWeight.Bold, color = ink)
+                        Text("Order subtotal: KUDOS " + orderSubtotal.toString() + ".00", fontSize = 18.sp, fontWeight = FontWeight.Black, color = ink)
+                        Spacer(Modifier.height(8.dp))
+                        OutlinedTextField(eportUuid, { eportUuid = it }, modifier = Modifier.fillMaxWidth(), label = { Text("Card UUID") }, singleLine = true)
+                        Spacer(Modifier.height(8.dp))
+                        OutlinedTextField(eportPin, { eportPin = it }, modifier = Modifier.fillMaxWidth(), label = { Text("Card PIN") }, singleLine = true, visualTransformation = PasswordVisualTransformation())
+                        Text("Tax is calculated by the E-port server.", fontSize = 11.sp, color = Color(0xFF68727A))
                     }
                 }
             }
@@ -573,6 +611,14 @@ private fun NativeOrderScreen(context: Context, onBack: () -> Unit) {
                                     Uri.parse(TALER_BACKEND + "/orders/" + Uri.encode(id))))
                             }
                             message = "GNU Taler payment created. Complete it in your wallet, then return here to verify."
+                        } else if (payment == "ROTK E-port") {
+                            if (eportUuid.isBlank() || eportPin.isBlank()) throw IOException("Enter your E-port card UUID and PIN.")
+                            withContext(Dispatchers.IO) {
+                                chargeEportCard(eportUuid, eportPin, personal, combo, group, garlic)
+                                submitSupabaseOrder(context, order)
+                            }
+                            eportPin = ""
+                            message = "E-port payment successful! Your order has been submitted."
                         } else {
                             withContext(Dispatchers.IO) { submitSupabaseOrder(context, order) }
                             message = "Your order has been submitted."
