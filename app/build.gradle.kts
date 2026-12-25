@@ -10,8 +10,9 @@ android {
         applicationId = "com.platinumpizzaria.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 1
-        versionName = "1.0.0"
+        // 3.4.0 encoded as 3*10000 + 4*100; greater than the original 1.
+        versionCode = 30400
+        versionName = "3.4.0"
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
