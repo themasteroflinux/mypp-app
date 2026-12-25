@@ -52,7 +52,9 @@ jobs:
       - name: Get Platinum Pizzaria app icon
         run: |
           mkdir -p app/src/main/res/drawable
-          curl -fsSL https://raw.githubusercontent.com/themasteroflinux/platinum-pizzaria/main/fav.png -o app/src/main/res/drawable/fav.png
+          curl --fail --location --show-error --retry 5 --retry-all-errors --retry-delay 5 \
+            https://raw.githubusercontent.com/themasteroflinux/platinum-pizzaria/main/fav.png \
+            --output app/src/main/res/drawable/fav.png
 
       - name: Build signed release APK
         env:
